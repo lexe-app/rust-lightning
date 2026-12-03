@@ -1456,6 +1456,14 @@ pub enum Event {
 		/// If this is `Some`, then the corresponding channel should be avoided when the payment is
 		/// retried. May be `None` for older [`Event`] serializations.
 		short_channel_id: Option<u64>,
+		/// Whether the HTLC failed within [`Path::blinded_tail`], which no single channel is blamed
+		/// for. LDK only sets this when [`Path::blinded_tail`] is `Some`. If set, the blinded path should be avoided when the payment
+		/// is retried, via [`PaymentParameters::insert_previously_failed_blinded_path`].
+		///
+		/// Always `false` for [`Event`]s serialized before this field was added.
+		///
+		/// [`PaymentParameters::insert_previously_failed_blinded_path`]: crate::routing::router::PaymentParameters::insert_previously_failed_blinded_path
+		failed_within_blinded_path: bool,
 		#[cfg(any(test, feature = "_test_utils"))]
 		error_code: Option<u16>,
 		#[cfg(any(test, feature = "_test_utils"))]
@@ -2281,6 +2289,7 @@ impl Writeable for Event {
 				ref failure,
 				ref path,
 				ref short_channel_id,
+				ref failed_within_blinded_path,
 				#[cfg(any(test, feature = "_test_utils"))]
 				ref error_code,
 				#[cfg(any(test, feature = "_test_utils"))]
@@ -2304,6 +2313,9 @@ impl Writeable for Event {
 					(11, payment_id, option),
 					(13, failure, required),
 					(15, *hold_times, optional_vec),
+					// Lexe fork: a type far above upstream's, which a later upstream field
+					// can't take. Odd, so readers without the field skip it.
+					(1_000_001, failed_within_blinded_path, required),
 				});
 			},
 			// 4u8 used to be `PendingHTLCsForwardable`
@@ -2845,6 +2857,7 @@ impl MaybeReadable for Event {
 					let mut payment_id = None;
 					let mut failure_opt = None;
 					let mut hold_times = None;
+					let mut failed_within_blinded_path = false;
 					read_tlv_fields!(reader, {
 						(0, payment_hash, required),
 						(1, network_update, upgradable_option),
@@ -2857,6 +2870,7 @@ impl MaybeReadable for Event {
 						(11, payment_id, option),
 						(13, failure_opt, upgradable_option),
 						(15, hold_times, optional_vec),
+						(1_000_001, failed_within_blinded_path, (default_value, false)),
 					});
 					let hold_times = hold_times.unwrap_or(Vec::new());
 					let failure =
@@ -2868,6 +2882,7 @@ impl MaybeReadable for Event {
 						failure,
 						path: Path { hops: path.unwrap(), blinded_tail },
 						short_channel_id,
+						failed_within_blinded_path,
 						#[cfg(any(test, feature = "_test_utils"))]
 						error_code,
 						#[cfg(any(test, feature = "_test_utils"))]
@@ -3434,6 +3449,7 @@ impl MaybeReadable for Event {
 #[cfg(test)]
 mod tests {
 	use super::*;
+	use bitcoin::secp256k1::{Secp256k1, SecretKey};
 
 	#[test]
 	fn legacy_payment_forwarded_preserves_unknown_inbound_htlc_amount() {
@@ -3470,6 +3486,36 @@ mod tests {
 				assert_eq!(next_htlcs[0].amount_msat, Some(3_000_000));
 			},
 			_ => panic!("expected PaymentForwarded event"),
+		}
+	}
+
+	#[test]
+	fn payment_path_failed_round_trips_failed_within_blinded_path() {
+		let secp_ctx = Secp256k1::new();
+		let blinding_point =
+			PublicKey::from_secret_key(&secp_ctx, &SecretKey::from_slice(&[3; 32]).unwrap());
+		for failed_within_blinded_path in [false, true] {
+			let blinded_tail = failed_within_blinded_path.then(|| BlindedTail {
+				trampoline_hops: Vec::new(),
+				hops: Vec::new(),
+				blinding_point,
+				excess_final_cltv_expiry_delta: 0,
+				final_value_msat: 1000,
+			});
+			let event = Event::PaymentPathFailed {
+				payment_id: Some(PaymentId([1; 32])),
+				payment_hash: PaymentHash([2; 32]),
+				payment_failed_permanently: false,
+				failure: PathFailure::OnPath { network_update: None },
+				path: Path { hops: Vec::new(), blinded_tail },
+				short_channel_id: None,
+				failed_within_blinded_path,
+				error_code: None,
+				error_data: None,
+				hold_times: Vec::new(),
+			};
+			let read = Event::read(&mut &event.encode()[..]).unwrap().unwrap();
+			assert_eq!(read, event);
 		}
 	}
 }

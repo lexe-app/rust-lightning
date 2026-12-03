@@ -1322,9 +1322,13 @@ fn blinded_path_retries() {
 			let mut events = nodes[0].node.get_and_clear_pending_events();
 			assert_eq!(events.len(), 1);
 			match events[0] {
-				Event::PaymentPathFailed { payment_hash: ev_payment_hash, payment_failed_permanently, ..  } => {
+				Event::PaymentPathFailed {
+					payment_hash: ev_payment_hash, payment_failed_permanently,
+					failed_within_blinded_path, ..
+				} => {
 					assert_eq!(payment_hash, ev_payment_hash);
 					assert_eq!(payment_failed_permanently, false);
+					assert!(failed_within_blinded_path);
 				},
 				_ => panic!("Unexpected event"),
 			}

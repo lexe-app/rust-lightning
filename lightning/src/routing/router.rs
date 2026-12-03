@@ -1338,8 +1338,13 @@ impl PaymentParameters {
 		Self { max_channel_saturation_power_of_half, ..self }
 	}
 
+	/// Avoids the payee's blinded path matching `failed_blinded_tail` when routing, e.g. after an
+	/// [`Event::PaymentPathFailed`] with `failed_within_blinded_path` set. Returns whether any of
+	/// the payee's blinded paths matched.
+	///
+	/// [`Event::PaymentPathFailed`]: crate::events::Event::PaymentPathFailed
 	#[rustfmt::skip]
-	pub(crate) fn insert_previously_failed_blinded_path(&mut self, failed_blinded_tail: &BlindedTail) {
+	pub fn insert_previously_failed_blinded_path(&mut self, failed_blinded_tail: &BlindedTail) -> bool {
 		let mut found_blinded_tail = false;
 		for (idx, path) in self.payee.blinded_route_hints().iter().enumerate() {
 			if &failed_blinded_tail.hops == path.blinded_hops() &&
@@ -1349,7 +1354,7 @@ impl PaymentParameters {
 				found_blinded_tail = true;
 			}
 		}
-		debug_assert!(found_blinded_tail);
+		found_blinded_tail
 	}
 }
 

@@ -233,7 +233,8 @@ impl PendingOutboundPayment {
 	}
 	pub fn insert_previously_failed_blinded_path(&mut self, blinded_tail: &BlindedTail) {
 		if let PendingOutboundPayment::Retryable { payment_params: Some(params), .. } = self {
-			params.insert_previously_failed_blinded_path(blinded_tail);
+			let found_blinded_tail = params.insert_previously_failed_blinded_path(blinded_tail);
+			debug_assert!(found_blinded_tail);
 		}
 	}
 	// Used for payments to BOLT 12 offers where we are either waiting for an invoice or have an
@@ -1885,6 +1886,7 @@ impl OutboundPayments {
 					failure: events::PathFailure::InitialSend { err: e },
 					path,
 					short_channel_id: failed_scid,
+					failed_within_blinded_path: false,
 					#[cfg(any(test, feature = "_test_utils"))]
 					error_code: None,
 					#[cfg(any(test, feature = "_test_utils"))]
@@ -2577,6 +2579,7 @@ impl OutboundPayments {
 					failure: events::PathFailure::OnPath { network_update },
 					path: path.clone(),
 					short_channel_id,
+					failed_within_blinded_path,
 					#[cfg(any(test, feature = "_test_utils"))]
 					error_code: onion_error_code.map(|f| f.failure_code()),
 					#[cfg(any(test, feature = "_test_utils"))]
